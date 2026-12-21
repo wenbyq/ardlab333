@@ -1,0 +1,194 @@
+const byte LED_PIN = 13; 
+const byte BUTTON_PIN = 2; 
+
+volatile bool buttonPressed = false; 
+volatile bool timerTick = false; 
+volatile bool pauseFinished = false; 
+volatile uint16_t pauseTicks = 0; 
+
+bool blinkingActive = false; 
+bool ledState = LOW; 
+byte blinkCount = 0; 
+
+unsigned long lastPressTime = 0; 
+unsigned long lastDebounceTime = 0; 
+const unsigned long debounceDelay = 100; 
+
+enum Mode { 
+  BLINKING, 
+  PAUSE 
+}; 
+Mode mode = BLINKING; 
+
+void buttonISR() { // прерывание от кнопки 
+  buttonPressed = true; 
+} 
+
+ISR(TIMER1_COMPA_vect) { // таймер мигания 
+  timerTick = true; 
+} 
+
+ISR(TIMER2_COMPA_vect) { // таймер паузы 5 секунд 
+  pauseTicks++; 
+  if (pauseTicks >= 625) { 
+    pauseFinished = true; 
+    TCCR2B &= ~( // остановка Timer2 
+      (1 << CS22) | 
+      (1 << CS21) | 
+      (1 << CS20) 
+    ); 
+    TIMSK2 &= ~(1 << OCIE2A); 
+  } 
+} 
+
+void startTimer1() { // запуск таймера мигания 
+  noInterrupts(); 
+  TCNT1 = 0; 
+  timerTick = false; 
+  TIFR1 |= (1 << OCF1A); 
+  TIMSK1 |= (1 << OCIE1A); 
+  TCCR1B |= (1 << CS12); 
+  TCCR1B |= (1 << CS10); 
+  interrupts(); 
+} 
+
+void stopTimer1() { // остановка таймера мигания 
+  noInterrupts(); 
+  TCCR1B &= ~( 
+    (1 << CS12) | 
+    (1 << CS11) | 
+    (1 << CS10) 
+  ); 
+  TIMSK1 &= ~(1 << OCIE1A); 
+  timerTick = false; 
+  interrupts(); 
+} 
+
+void startTimer2() { // запуск таймера на 5 секунд 
+  noInterrupts(); 
+  TCNT2 = 0; 
+  pauseTicks = 0; 
+  pauseFinished = false; 
+  TIFR2 |= (1 << OCF2A); 
+  TIMSK2 |= (1 << OCIE2A); 
+  TCCR2B |= (1 << CS22); 
+  TCCR2B |= (1 << CS21); 
+  TCCR2B |= (1 << CS20); 
+  interrupts(); 
+} 
+
+void stopTimer2() { // остановка таймера паузы 
+  noInterrupts(); 
+  TCCR2B &= ~( 
+    (1 << CS22) | 
+    (1 << CS21) | 
+    (1 << CS20) 
+  ); 
+  TIMSK2 &= ~(1 << OCIE2A); 
+  pauseTicks = 0; 
+  pauseFinished = false; 
+  interrupts(); 
+} 
+
+void setup() { 
+  pinMode(LED_PIN, OUTPUT); 
+  pinMode(BUTTON_PIN, INPUT_PULLUP); 
+  digitalWrite(LED_PIN, LOW); 
+  Serial.begin(9600); 
+  attachInterrupt( // внешнее прерывание кнопки 
+    digitalPinToInterrupt(BUTTON_PIN), 
+    buttonISR, 
+    FALLING 
+  ); 
+
+  noInterrupts(); 
+  TCCR1A = 0; // настройка Timer1 
+  TCCR1B = 0; 
+  TCNT1 = 0; 
+  OCR1A = 7812; // 500 мс 
+  TCCR1B |= (1 << WGM12); // режим CTC 
+
+  TCCR2A = 0; // настройка Timer2 
+  TCCR2B = 0; 
+  TCNT2 = 0; 
+  OCR2A = 124;  
+  TCCR2A |= (1 << WGM21); // режим CTC 
+  interrupts(); 
+
+  Serial.println("старт"); 
+} 
+
+void loop() { 
+  unsigned long currentMillis = millis(); 
+
+  if (buttonPressed) { 
+    buttonPressed = false; 
+    if (currentMillis - lastDebounceTime >= debounceDelay) { // антидребезг 
+      lastDebounceTime = currentMillis; 
+
+      if (lastPressTime != 0) { 
+        Serial.print("последнее нажатие: "); 
+        Serial.print(currentMillis - lastPressTime); 
+        Serial.println(" мс"); 
+      } else { 
+        Serial.println("первое нажатие кнопки"); 
+      } 
+      lastPressTime = currentMillis; 
+
+      if (blinkingActive) { // остановка 
+        blinkingActive = false; 
+        stopTimer1(); 
+        stopTimer2(); 
+        digitalWrite(LED_PIN, LOW); 
+        ledState = LOW; 
+        blinkCount = 0; 
+        mode = BLINKING; 
+        Serial.println("мигание остановлено"); 
+      } else { // запуск 
+        blinkingActive = true; 
+        mode = BLINKING; 
+        blinkCount = 0; 
+        ledState = LOW; 
+        digitalWrite(LED_PIN, LOW); 
+        stopTimer2(); 
+        startTimer1(); 
+        Serial.println("начало мигания"); 
+      } 
+    } 
+  } 
+
+  if (!blinkingActive) { 
+    return; 
+  } 
+
+  if (mode == BLINKING && timerTick) { 
+    timerTick = false; 
+    ledState = !ledState; 
+    digitalWrite(LED_PIN, ledState); 
+
+    if (ledState == LOW) { 
+      blinkCount++; 
+      Serial.print("мигание: "); 
+      Serial.println(blinkCount); 
+
+      if (blinkCount >= 5) { 
+        mode = PAUSE; 
+        blinkCount = 0; 
+        ledState = LOW; 
+        digitalWrite(LED_PIN, LOW); 
+        stopTimer1(); 
+        startTimer2(); 
+        Serial.println("пауза 5 сек"); 
+      } 
+    } 
+  } 
+
+  if (mode == PAUSE && pauseFinished) { 
+    pauseFinished = false; 
+    mode = BLINKING; 
+    blinkCount = 0; 
+    ledState = LOW; 
+    Serial.println("мигание снова"); 
+    startTimer1(); 
+  } 
+}
