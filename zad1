@@ -1,0 +1,26 @@
+  const byte BUTTON_PIN = 2;
+  volatile bool buttonPressed = false;
+
+  void buttonISR() { // прерывание от кнопки
+    buttonPressed = true;
+  }
+
+  void setup() {
+    pinMode(BUTTON_PIN, INPUT_PULLUP);
+    Serial.begin(9600);
+
+    attachInterrupt( // внешнее прерывание кнопки
+      digitalPinToInterrupt(BUTTON_PIN),
+      buttonISR,
+      FALLING
+    );
+
+    Serial.println("старт");
+  }
+
+  void loop() {
+    if (buttonPressed) {
+      buttonPressed = false;
+      Serial.println("кнопка нажата");
+    }
+  }
