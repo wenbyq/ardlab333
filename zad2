@@ -1,0 +1,61 @@
+const byte LED_PIN = 13;
+
+volatile bool timerTick = false;
+bool ledState = LOW;
+byte blinkCount = 0;
+byte pauseTicks = 0;
+
+enum Mode {
+  BLINKING,
+  PAUSE
+};
+
+Mode mode = BLINKING;
+
+ISR(TIMER1_COMPA_vect) { // прерывание таймера
+  timerTick = true;
+}
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+
+  noInterrupts();
+  TCCR1A = 0;
+  TCCR1B = 0;
+  TCNT1 = 0;
+  OCR1A = 15624; // 1 секунда
+  TCCR1B |= (1 << WGM12); // режим CTC
+  TCCR1B |= (1 << CS12);  // делитель 1024
+  TCCR1B |= (1 << CS10);
+  TIMSK1 |= (1 << OCIE1A); // разрешение прерывания
+  interrupts();
+}
+
+void loop() {
+  if (timerTick) { // сработал таймер
+    timerTick = false;
+
+    if (mode == BLINKING) {
+      ledState = !ledState;
+      digitalWrite(LED_PIN, ledState);
+
+      if (ledState == LOW) {
+        blinkCount++;
+        if (blinkCount >= 5) {
+          mode = PAUSE;
+          blinkCount = 0;
+          pauseTicks = 0;
+          ledState = LOW;
+          digitalWrite(LED_PIN, LOW);
+        }
+      }
+    } else if (mode == PAUSE) {
+      pauseTicks++;
+      if (pauseTicks >= 5) {
+        pauseTicks = 0;
+        mode = BLINKING;
+      }
+    }
+  }
+}
